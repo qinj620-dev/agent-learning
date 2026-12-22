@@ -214,7 +214,7 @@ html, body, #root, .gradio-container { background: #ffffff !important; }
 .clear-btn { background: #ffffff !important; color: #57534e !important; border: 1px solid #d6d3d1 !important; border-radius: 14px !important; min-width: 76px; font-weight: 600; transition: background 0.15s ease, border-color 0.15s ease; }
 .gradio-container .clear-btn:hover { background: #f5f5f4 !important; border-color: #a8a29e !important; }
 .feedback-row { margin-bottom: 14px; gap: 10px; align-items: center; }
-.feedback-btn { background: #ffffff !important; color: #44403c !important; border: 1px solid #d6d3d1 !important; border-radius: 14px !important; font-weight: 600; }
+.feedback-btn { background: #ffffff !important; color: #44403c !important; border: 1px solid #d6d3d1 !important; border-radius: 10px !important; font-weight: 600; font-size: 13px !important; padding: 4px 12px !important; min-height: 0 !important; line-height: 1.5 !important; }
 .gradio-container .feedback-btn:hover { background: #f5f5f4 !important; border-color: #a8a29e !important; }
 .feedback-status { color: #78716c !important; font-size: 14px; }
 
