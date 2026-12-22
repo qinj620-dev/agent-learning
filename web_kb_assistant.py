@@ -172,17 +172,6 @@ def on_feedback_down(chatbot):
     return _save_last_feedback(chatbot, -1)
 
 
-EXAMPLE_QUESTIONS = ["秦龙是谁？", "秦龙有什么证书？", "知识库助手项目用了什么技术？",
-                     "秦龙的求职意向是什么？", "秦龙的工作经历是怎样的？", "pip 安装报错 SSL 怎么解决？"]
-
-
-def make_ask_example(question):
-    """示例按钮点即发送：把示例问题直接当作一次提问。"""
-    def _ask(chatbot, state):
-        yield from respond(question, chatbot, state)
-    return _ask
-
-
 THEME_CSS = """
 /* 页面：纯白底、窄栏居中 */
 /* 底色：主题变量 --body-background-fill 指向 stone-50，从变量和元素两头盖掉 */
@@ -231,11 +220,6 @@ html, body, #root, .gradio-container { background: #ffffff !important; }
 .message.bot { background: #f5f5f4 !important; }
 
 /* 示例问题：胶囊按钮，点即发送 */
-.examples-label { font-size: 13px !important; color: #a8a29e !important; margin: 2px 0 8px !important; }
-.examples-label p { margin: 0 !important; }
-.examples-wrap { border: none !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; display: flex !important; flex-direction: row !important; flex-wrap: wrap !important; gap: 8px !important; }
-.examples-wrap button { border-radius: 999px !important; border: 1px solid #d6d3d1 !important; background: #ffffff !important; color: #44403c !important; flex: 0 0 auto !important; transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease; }
-.gradio-container .examples-wrap button:hover { border-color: #0f766e !important; color: #0f766e !important; background: #f0fdfa !important; }
 
 /* 页脚 */
 .footer { text-align: center; font-size: 12.5px; color: #a8a29e; padding: 4px 0 30px; line-height: 1.8; }
@@ -246,8 +230,6 @@ html, body, #root, .gradio-container { background: #ffffff !important; }
   .hero { flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 24px; }
   .hero .monogram { width: 56px; height: 56px; min-width: 56px; font-size: 26px; }
   .hero h1 { font-size: 26px; }
-  .examples-wrap { flex-wrap: nowrap !important; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
-  .examples-wrap::-webkit-scrollbar { display: none; }
 }
 """
 
@@ -311,12 +293,6 @@ def build_demo():
         msg.submit(respond, [msg, chatbot, state], [chatbot, state, msg])
         send.click(respond, [msg, chatbot, state], [chatbot, state, msg])
         clear.click(clear_chat, [], [chatbot, state, msg])
-        gr.Markdown("试试这样问", elem_classes="examples-label")
-        with gr.Column(elem_classes="examples-wrap"):
-            for q in EXAMPLE_QUESTIONS:
-                btn = gr.Button(q, scale=0)
-                btn.click(make_ask_example(q), [chatbot, state],
-                          [chatbot, state, msg])
         gr.HTML(FOOTER_HTML)
     return demo
 
