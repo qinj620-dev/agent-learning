@@ -25,12 +25,12 @@ share（平台自己给固定链接）；本地没 PORT 时保持上面的默认
 等待与出错（2026-11-09 加）：出首字前气泡显示“思考中…”；模型
 连不上或没吐字时给友好提示，并把问题放回提问框，点发送就能重试，
 失败的那轮不进记忆。
-反馈闭环（2026-12-22 加）：每条助手回答下面有 👍👎，点一下就把这轮
-问答（问题、回答、赞还是踩、时间）存进反馈表，和记忆走同一个后端
-（配了 TURSO 走 Turso 云库，没配走本地 SQLite）；每周复盘跑
-python kb_assistant.py --feedback 看统计和最近的踩。
+反馈闭环（2026-12-22 加，12-22 改版）：聊天区下面一直放着两个大按钮
+“👍 答得好”“👎 答得不对”，点一下就把最新一轮问答（问题、回答、
+赞还是踩、时间）存进反馈表，和记忆走同一个后端（配了 TURSO 走 Turso
+云库，没配走本地 SQLite）；每周复盘跑 python kb_assistant.py --feedback
+看统计和最近的踩。Gradio 自带的 Feedback 小图标藏得太深，改版后不用了。
 """
-import inspect
 import os
 import re
 import threading
@@ -147,38 +147,29 @@ def _message_text(msg):
     return ""
 
 
-def on_like(data: gr.LikeData, chatbot):
-    """访客点 👍👎：把这轮问答存进反馈表。
+def _save_last_feedback(chatbot, vote):
+    """给最新一轮问答打分：取最后一条助手回答和它前面的用户问题存进反馈表。
 
-    Gradio 6 的 liked 是点的选项本身（"👍"/"👎"），旧版是 True/False；
-    同一项再点一次是取消，liked 为 None，不存。
-    问候语（第 0 条）前面没有用户问题，不存；回答末尾的“*来源：…*”
-    是展示用的，不进库。
+    回答末尾的“*来源：…*”是展示用的，不进库；只有问候语、没问过问题时不存。
     """
-    if data.liked is True or data.liked == "👍":
-        vote = 1
-    elif data.liked is False or data.liked == "👎":
-        vote = -1
-    else:
-        return
-    idx = data.index
-    if isinstance(idx, (list, tuple)):
-        idx = idx[0]
-    if not isinstance(idx, int) or idx <= 0 or idx >= len(chatbot):
-        return
-    prev, cur = chatbot[idx - 1], chatbot[idx]
-    if prev.get("role") != "user" or cur.get("role") != "assistant":
-        return
+    if not chatbot or len(chatbot) < 2:
+        return "还没有可以打分的回答，先问一个问题吧。"
+    cur, prev = chatbot[-1], chatbot[-2]
+    if cur.get("role") != "assistant" or prev.get("role") != "user":
+        return "还没有可以打分的回答，先问一个问题吧。"
     answer = _SOURCE_SUFFIX.sub("", _message_text(cur))
     kb.save_feedback(_message_text(prev), answer, vote)
+    return "已记录 👍 谢谢反馈！" if vote == 1 else "已记录 👎 会看下哪里答得不对。"
 
 
-def _chatbot_feedback_kwargs():
-    """点赞按钮的版本兼容：Gradio 6 用 feedback_options，
-    旧版（5.x 早期）没有这个参数，用 likeable=True。"""
-    if "feedback_options" in inspect.signature(gr.Chatbot.__init__).parameters:
-        return {"feedback_options": ["👍", "👎"]}
-    return {"likeable": True}
+def on_feedback_up(chatbot):
+    """点“👍 答得好”：最新一轮问答记一票赞。"""
+    return _save_last_feedback(chatbot, 1)
+
+
+def on_feedback_down(chatbot):
+    """点“👎 答得不对”：最新一轮问答记一票踩。"""
+    return _save_last_feedback(chatbot, -1)
 
 
 EXAMPLE_QUESTIONS = ["秦龙是谁？", "秦龙有什么证书？", "知识库助手项目用了什么技术？",
@@ -222,6 +213,10 @@ html, body, #root, .gradio-container { background: #ffffff !important; }
 .gradio-container .send-btn:hover { background: #0d6b63 !important; transform: translateY(-1px) !important; }
 .clear-btn { background: #ffffff !important; color: #57534e !important; border: 1px solid #d6d3d1 !important; border-radius: 14px !important; min-width: 76px; font-weight: 600; transition: background 0.15s ease, border-color 0.15s ease; }
 .gradio-container .clear-btn:hover { background: #f5f5f4 !important; border-color: #a8a29e !important; }
+.feedback-row { margin-bottom: 14px; gap: 10px; align-items: center; }
+.feedback-btn { background: #ffffff !important; color: #44403c !important; border: 1px solid #d6d3d1 !important; border-radius: 14px !important; font-weight: 600; }
+.gradio-container .feedback-btn:hover { background: #f5f5f4 !important; border-color: #a8a29e !important; }
+.feedback-status { color: #78716c !important; font-size: 14px; }
 
 /* 提问框 */
 .ask-box { background: #ffffff !important; }
@@ -298,8 +293,14 @@ def build_demo():
         gr.HTML(TRUST_HTML)
         chatbot = gr.Chatbot(show_label=False, height="min(70vh, 640px)",
                              elem_classes="chat-card",
-                             value=[{"role": "assistant", "content": GREETING}],
-                             **_chatbot_feedback_kwargs())
+                             value=[{"role": "assistant", "content": GREETING}])
+        # 反馈闭环：两个大按钮一直可见，点一下给最新一轮问答打分
+        with gr.Row(elem_classes="feedback-row"):
+            up = gr.Button("👍 答得好", elem_classes="feedback-btn", scale=0)
+            down = gr.Button("👎 答得不对", elem_classes="feedback-btn", scale=0)
+            feedback_status = gr.Markdown("", elem_classes="feedback-status")
+        up.click(on_feedback_up, [chatbot], [feedback_status])
+        down.click(on_feedback_down, [chatbot], [feedback_status])
         with gr.Row(elem_classes="ask-row"):
             msg = gr.Textbox(show_label=False, placeholder="比如：秦龙是谁？",
                              elem_classes="ask-box", scale=1)
@@ -310,8 +311,6 @@ def build_demo():
         msg.submit(respond, [msg, chatbot, state], [chatbot, state, msg])
         send.click(respond, [msg, chatbot, state], [chatbot, state, msg])
         clear.click(clear_chat, [], [chatbot, state, msg])
-        # 反馈闭环：点 👍👎 把这轮问答存进反馈表
-        chatbot.like(on_like, [chatbot], [])
         gr.Markdown("试试这样问", elem_classes="examples-label")
         with gr.Column(elem_classes="examples-wrap"):
             for q in EXAMPLE_QUESTIONS:
