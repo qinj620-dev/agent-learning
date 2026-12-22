@@ -32,6 +32,8 @@ import os
 import re
 import sqlite3
 import threading
+from datetime import datetime, timezone
+
 import requests
 import web_search
 from collections import Counter
@@ -78,6 +80,12 @@ class MemoryStore:
             self._run("CREATE TABLE IF NOT EXISTS messages"
                       " (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                       "  role TEXT NOT NULL, content TEXT NOT NULL)")
+            # 反馈闭环（2026-12-22 加）：访客点的 👍👎 存在这里，
+            # vote=1 赞、-1 踩；和记忆走同一个后端（Turso 或本地 SQLite）
+            self._run("CREATE TABLE IF NOT EXISTS feedback"
+                      " (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                      "  question TEXT NOT NULL, answer TEXT NOT NULL,"
+                      "  vote INTEGER NOT NULL, created_at TEXT NOT NULL)")
         except Exception as e:
             self._broken = True
             print(f"  [记忆] 数据库打不开（{e}），本次只用内存记忆")
@@ -139,6 +147,66 @@ class MemoryStore:
                     (summary,))
         except Exception as e:
             print(f"  [记忆] 写库失败（{e}），本轮记忆没存上")
+
+    def save_feedback(self, question, answer, vote):
+        """存一条反馈：vote=1 赞、-1 踩。失败只打印，不抛错（别影响页面）。"""
+        if self._broken:
+            return
+        try:
+            with self._lock:
+                self._run(
+                    "INSERT INTO feedback (question, answer, vote, created_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (question, answer, vote,
+                     datetime.now(timezone.utc).isoformat()))
+        except Exception as e:
+            print(f"  [反馈] 存反馈失败（{e}）")
+
+    def feedback_summary(self, limit=10):
+        """每周复盘用：返回总数、赞/踩数和最近的踩（带问题与回答节选）。"""
+        if self._broken:
+            return {"total": 0, "up": 0, "down": 0, "recent_down": []}
+        try:
+            with self._lock:
+                total = self._run("SELECT COUNT(*) FROM feedback", fetch=True)[0][0]
+                up = self._run("SELECT COUNT(*) FROM feedback WHERE vote=1",
+                               fetch=True)[0][0]
+                down = self._run("SELECT COUNT(*) FROM feedback WHERE vote=-1",
+                                 fetch=True)[0][0]
+                rows = self._run(
+                    "SELECT question, answer, created_at FROM feedback"
+                    " WHERE vote=-1 ORDER BY id DESC LIMIT ?",
+                    (limit,), fetch=True)
+            return {"total": total, "up": up, "down": down,
+                    "recent_down": [{"question": q, "answer": a[:200],
+                                     "created_at": t} for q, a, t in rows]}
+        except Exception as e:
+            print(f"  [反馈] 读反馈失败（{e}）")
+            return {"total": 0, "up": 0, "down": 0, "recent_down": []}
+
+
+# 网页版用的反馈入口（2026-12-22 加）：懒建一个共用的 MemoryStore，
+# 第一次有人点赞/点踩时才连库；没配 Turso 时走本地 SQLite。
+_FEEDBACK_STORE = None
+
+
+def save_feedback(question, answer, vote):
+    """网页版点赞/点踩的入口：vote=1 赞、-1 踩，写库失败不影响页面。"""
+    global _FEEDBACK_STORE
+    try:
+        if _FEEDBACK_STORE is None:
+            _FEEDBACK_STORE = MemoryStore()
+        _FEEDBACK_STORE.save_feedback(question, answer, vote)
+    except Exception as e:
+        print(f"  [反馈] 存反馈失败（{e}）")
+
+
+def feedback_summary(limit=10):
+    """每周复盘的入口：python kb_assistant.py --feedback 也是走这里。"""
+    global _FEEDBACK_STORE
+    if _FEEDBACK_STORE is None:
+        _FEEDBACK_STORE = MemoryStore()
+    return _FEEDBACK_STORE.feedback_summary(limit)
 
 
 def ask_llm(system, user):
@@ -342,6 +410,18 @@ def summarize_old(messages):
 
 
 def main():
+    # 每周复盘：python kb_assistant.py --feedback，打印赞/踩统计和最近的踩
+    if len(sys.argv) > 1 and sys.argv[1] == "--feedback":
+        s = feedback_summary()
+        print(f"反馈共 {s['total']} 条：👍 {s['up']} 条，👎 {s['down']} 条")
+        if not s["recent_down"]:
+            print("没有收到踩，挺好。")
+            return
+        print(f"最近 {len(s['recent_down'])} 条踩：")
+        for i, f in enumerate(s["recent_down"], 1):
+            print(f"\n{i}. [{f['created_at']}] 问：{f['question']}")
+            print(f"   答：{f['answer']}")
+        return
     global RETRIEVER
     RETRIEVER = Retriever(KB_PATH)
     app = build_graph()

@@ -25,7 +25,12 @@ share（平台自己给固定链接）；本地没 PORT 时保持上面的默认
 等待与出错（2026-11-09 加）：出首字前气泡显示“思考中…”；模型
 连不上或没吐字时给友好提示，并把问题放回提问框，点发送就能重试，
 失败的那轮不进记忆。
+反馈闭环（2026-12-22 加）：每条助手回答下面有 👍👎，点一下就把这轮
+问答（问题、回答、赞还是踩、时间）存进反馈表，和记忆走同一个后端
+（配了 TURSO 走 Turso 云库，没配走本地 SQLite）；每周复盘跑
+python kb_assistant.py --feedback 看统计和最近的踩。
 """
+import inspect
 import os
 import re
 import threading
@@ -117,6 +122,43 @@ def clear_chat():
     """清空对话：回到问候语，本会话记忆清零。"""
     return [{"role": "assistant", "content": GREETING}], \
         {"summary": "", "history": []}, ""
+
+
+_SOURCE_SUFFIX = re.compile(r"\n\n\*来源：.*$", re.DOTALL)
+
+
+def on_like(data: gr.LikeData, chatbot):
+    """访客点 👍👎：把这轮问答存进反馈表。
+
+    Gradio 6 的 liked 是点的选项本身（"👍"/"👎"），旧版是 True/False；
+    同一项再点一次是取消，liked 为 None，不存。
+    问候语（第 0 条）前面没有用户问题，不存；回答末尾的“*来源：…*”
+    是展示用的，不进库。
+    """
+    if data.liked is True or data.liked == "👍":
+        vote = 1
+    elif data.liked is False or data.liked == "👎":
+        vote = -1
+    else:
+        return
+    idx = data.index
+    if isinstance(idx, (list, tuple)):
+        idx = idx[0]
+    if not isinstance(idx, int) or idx <= 0 or idx >= len(chatbot):
+        return
+    prev, cur = chatbot[idx - 1], chatbot[idx]
+    if prev.get("role") != "user" or cur.get("role") != "assistant":
+        return
+    answer = _SOURCE_SUFFIX.sub("", cur.get("content") or "")
+    kb.save_feedback(prev.get("content") or "", answer, vote)
+
+
+def _chatbot_feedback_kwargs():
+    """点赞按钮的版本兼容：Gradio 6 用 feedback_options，
+    旧版（5.x 早期）没有这个参数，用 likeable=True。"""
+    if "feedback_options" in inspect.signature(gr.Chatbot.__init__).parameters:
+        return {"feedback_options": ["👍", "👎"]}
+    return {"likeable": True}
 
 
 EXAMPLE_QUESTIONS = ["秦龙是谁？", "秦龙有什么证书？", "知识库助手项目用了什么技术？",
@@ -236,7 +278,8 @@ def build_demo():
         gr.HTML(TRUST_HTML)
         chatbot = gr.Chatbot(show_label=False, height="min(70vh, 640px)",
                              elem_classes="chat-card",
-                             value=[{"role": "assistant", "content": GREETING}])
+                             value=[{"role": "assistant", "content": GREETING}],
+                             **_chatbot_feedback_kwargs())
         with gr.Row(elem_classes="ask-row"):
             msg = gr.Textbox(show_label=False, placeholder="比如：秦龙是谁？",
                              elem_classes="ask-box", scale=1)
@@ -247,6 +290,8 @@ def build_demo():
         msg.submit(respond, [msg, chatbot, state], [chatbot, state, msg])
         send.click(respond, [msg, chatbot, state], [chatbot, state, msg])
         clear.click(clear_chat, [], [chatbot, state, msg])
+        # 反馈闭环：点 👍👎 把这轮问答存进反馈表
+        chatbot.like(on_like, [chatbot], [])
         gr.Markdown("试试这样问", elem_classes="examples-label")
         with gr.Column(elem_classes="examples-wrap"):
             for q in EXAMPLE_QUESTIONS:
