@@ -26,7 +26,7 @@ share（平台自己给固定链接）；本地没 PORT 时保持上面的默认
 连不上或没吐字时给友好提示，并把问题放回提问框，点发送就能重试，
 失败的那轮不进记忆。
 反馈闭环（2026-12-22 加，12-22 改版）：聊天区下面一直放着两个大按钮
-“👍 答得好”“👎 答得不对”，点一下就把最新一轮问答（问题、回答、
+“👍 赞”“👎 踩”，点一下就把最新一轮问答（问题、回答、
 赞还是踩、时间）存进反馈表，和记忆走同一个后端（配了 TURSO 走 Turso
 云库，没配走本地 SQLite）；每周复盘跑 python kb_assistant.py --feedback
 看统计和最近的踩。Gradio 自带的 Feedback 小图标藏得太深，改版后不用了。
@@ -159,16 +159,16 @@ def _save_last_feedback(chatbot, vote):
         return "还没有可以打分的回答，先问一个问题吧。"
     answer = _SOURCE_SUFFIX.sub("", _message_text(cur))
     kb.save_feedback(_message_text(prev), answer, vote)
-    return "已记录 👍 谢谢反馈！" if vote == 1 else "已记录 👎 会看下哪里答得不对。"
+    return "已记录 👍 谢谢反馈！" if vote == 1 else "已记录 👎 谢谢反馈！"
 
 
 def on_feedback_up(chatbot):
-    """点“👍 答得好”：最新一轮问答记一票赞。"""
+    """点“👍 赞”：最新一轮问答记一票赞。"""
     return _save_last_feedback(chatbot, 1)
 
 
 def on_feedback_down(chatbot):
-    """点“👎 答得不对”：最新一轮问答记一票踩。"""
+    """点“👎 踩”：最新一轮问答记一票踩。"""
     return _save_last_feedback(chatbot, -1)
 
 
@@ -296,8 +296,8 @@ def build_demo():
                              value=[{"role": "assistant", "content": GREETING}])
         # 反馈闭环：两个大按钮一直可见，点一下给最新一轮问答打分
         with gr.Row(elem_classes="feedback-row"):
-            up = gr.Button("👍 答得好", elem_classes="feedback-btn", scale=0)
-            down = gr.Button("👎 答得不对", elem_classes="feedback-btn", scale=0)
+            up = gr.Button("👍 赞", elem_classes="feedback-btn", scale=0)
+            down = gr.Button("👎 踩", elem_classes="feedback-btn", scale=0)
             feedback_status = gr.Markdown("", elem_classes="feedback-status")
         up.click(on_feedback_up, [chatbot], [feedback_status])
         down.click(on_feedback_down, [chatbot], [feedback_status])
