@@ -127,6 +127,26 @@ def clear_chat():
 _SOURCE_SUFFIX = re.compile(r"\n\n\*来源：.*$", re.DOTALL)
 
 
+def _message_text(msg):
+    """取一条聊天消息的纯文本。
+
+    Gradio 6 的 preprocess 会把 content 转成零件列表
+    （[{"type": "text", "text": "..."}]），不是字符串；
+    直接当字符串用会报 expected string or bytes-like object。
+    字符串原样返回，兼容两种形状。
+    """
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    return ""
+
+
 def on_like(data: gr.LikeData, chatbot):
     """访客点 👍👎：把这轮问答存进反馈表。
 
@@ -149,8 +169,8 @@ def on_like(data: gr.LikeData, chatbot):
     prev, cur = chatbot[idx - 1], chatbot[idx]
     if prev.get("role") != "user" or cur.get("role") != "assistant":
         return
-    answer = _SOURCE_SUFFIX.sub("", cur.get("content") or "")
-    kb.save_feedback(prev.get("content") or "", answer, vote)
+    answer = _SOURCE_SUFFIX.sub("", _message_text(cur))
+    kb.save_feedback(_message_text(prev), answer, vote)
 
 
 def _chatbot_feedback_kwargs():
